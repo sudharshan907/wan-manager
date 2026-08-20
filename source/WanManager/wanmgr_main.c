@@ -305,6 +305,9 @@ int main(int argc, char* argv[])
 
     rdk_logger_init(DEBUG_INI_NAME);
     CcspTraceInfo(("Version : %s \n",GIT_VERSION ));
+    
+    // LTE-3055 BUILD VERIFICATION LOG - Appears during bootup
+    CcspTraceWarning(("********** LTE3055_BUILD_VERIFIED ********** Mesh parent connectivity validation fix is ENABLED **********\n"));
 
     //DATA INIT
     WanMgr_Data_Init();

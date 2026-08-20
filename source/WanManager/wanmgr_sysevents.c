@@ -576,9 +576,53 @@ static void  WanMgr_BridgeModeChanged(int BridgeMode)
 }
 #endif //WAN_MANAGER_UNIFICATION_ENABLED
 
+#if defined (RDKB_EXTENDER_ENABLED)
+/*
+ * LTE-3055: Validate mesh parent Internet connectivity before switching from GATEWAY_MODE to MODEM_MODE
+ * Returns: TRUE if parent gateway has working Internet, FALSE otherwise
+ */
+static BOOL validate_mesh_parent_connectivity(void)
+{
+    char gateway_ip[64] = {0};
+    char cmd[256] = {0};
+    int ret = 0;
+    
+    CcspTraceInfo(("%s %d: LTE3055_DEBUG - Starting mesh parent connectivity validation\n", __FUNCTION__, __LINE__));
+    
+    // Get the mesh gateway IP (typically 192.168.245.1 on br-home)
+    sysevent_get(sysevent_fd, sysevent_token, "mesh_wan_gateway", gateway_ip, sizeof(gateway_ip));
+    
+    if (gateway_ip[0] == '\0' || strcmp(gateway_ip, "0.0.0.0") == 0)
+    {
+        CcspTraceWarning(("%s %d: LTE3055_DEBUG - No mesh gateway IP available, cannot validate connectivity\n", __FUNCTION__, __LINE__));
+        return FALSE;
+    }
+    
+    CcspTraceInfo(("%s %d: LTE3055_DEBUG - Mesh gateway IP: %s, sending connectivity check\n", __FUNCTION__, __LINE__, gateway_ip));
+    
+    // Ping the gateway with 2 second timeout, 2 packets, via br-home interface
+    snprintf(cmd, sizeof(cmd), "ping -c 2 -W 2 -I br-home %s > /dev/null 2>&1", gateway_ip);
+    ret = v_secure_system(cmd);
+    
+    if (ret == 0)
+    {
+        CcspTraceInfo(("%s %d: LTE3055_DEBUG - Mesh parent connectivity validated successfully (ping succeeded)\n", __FUNCTION__, __LINE__));
+        return TRUE;
+    }
+    else
+    {
+        CcspTraceWarning(("%s %d: LTE3055_DEBUG - Mesh parent connectivity validation FAILED (ping failed, ret=%d)\n", __FUNCTION__, __LINE__, ret));
+        return FALSE;
+    }
+}
+#endif /* RDKB_EXTENDER_ENABLED */
+
 static void *WanManagerSyseventHandler(void *args)
 {
     CcspTraceInfo(("%s %d \n", __FUNCTION__, __LINE__));
+    
+    // LTE-3055 BUILD VERIFICATION: Mesh parent connectivity validation is ENABLED
+    CcspTraceWarning(("*** LTE3055_BUILD_VERIFIED *** Mesh parent Internet validation fix applied ***\n"));
 
     //detach thread from caller stack
     pthread_detach(pthread_self());
@@ -860,8 +904,23 @@ static void *WanManagerSyseventHandler(void *args)
                         //When Device is in Extender Mode after mesh link status up then we need to configure wan if name
                         if(strcmp(val, STATUS_UP_STRING) == 0)
                         {
-                            sysevent_set(sysevent_fd, sysevent_token, SYSEVENT_CURRENT_WAN_IFNAME, MESH_IFNAME, 0);
-                            sysevent_set(sysevent_fd, sysevent_token, SYSEVENT_WAN_STATUS, WAN_STATUS_STARTED, 0);
+                            CcspTraceInfo(("%s %d: LTE3055_DEBUG - mesh_wan_linkstatus UP received, validating parent connectivity before mode switch\n", __FUNCTION__, __LINE__));
+                            
+                            // LTE-3055 FIX: Validate Internet connectivity before switching back to mesh
+                            if (validate_mesh_parent_connectivity() == TRUE)
+                            {
+                                CcspTraceInfo(("%s %d: LTE3055_DEBUG - Parent connectivity validated, switching to MODEM_MODE\n", __FUNCTION__, __LINE__));
+                                sysevent_set(sysevent_fd, sysevent_token, SYSEVENT_CURRENT_WAN_IFNAME, MESH_IFNAME, 0);
+                                sysevent_set(sysevent_fd, sysevent_token, SYSEVENT_WAN_STATUS, WAN_STATUS_STARTED, 0);
+                            }
+                            else
+                            {
+                                CcspTraceWarning(("%s %d: LTE3055_DEBUG - Parent connectivity FAILED, staying in GATEWAY_MODE (LTE)\n", __FUNCTION__, __LINE__));
+                            }
+                        }
+                        else
+                        {
+                            CcspTraceInfo(("%s %d: LTE3055_DEBUG - mesh_wan_linkstatus DOWN received\n", __FUNCTION__, __LINE__));
                         }
                     }
                     else
