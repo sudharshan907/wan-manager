@@ -602,7 +602,7 @@ static BOOL validate_mesh_parent_connectivity(void)
     
     // Ping the gateway with 2 second timeout, 2 packets, via br-home interface
     snprintf(cmd, sizeof(cmd), "ping -c 2 -W 2 -I br-home %s > /dev/null 2>&1", gateway_ip);
-    ret = v_secure_system(cmd);
+    ret = system(cmd);  // Use system() instead of v_secure_system() for dynamic command
     
     if (ret == 0)
     {
